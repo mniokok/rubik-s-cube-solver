@@ -5,6 +5,7 @@
 #include <fstream>
 #include <unordered_set>
 #include <omp.h>
+#include <thread>
 #define XXH_INLINE_ALL
 #include "xxhash.h"
 
@@ -417,7 +418,7 @@ void searchG2(char depth=9, char lastMove = 100, char lastMove2 = 100) {
     for (int i = 0; i < 54; i++) buffer[i] = *shortLine[i];
     XXH128_hash_t h = XXH3_128bits(buffer, 54);
     onlineHashes[g2Counter] = (__uint128_t(h.high64) << 64) | h.low64;
-    onlineMoves[g2Counter] = reverse[i];
+    onlineMoves[g2Counter] = i;
     g2Counter++;
     searchG2(depth-1, i, lastMove);
     move(reverse[i]);
@@ -450,31 +451,39 @@ void findMiddle () {
 }
 
 bool solve () {
-  bool found = false;
-  char equal = 0;
-  while (equal!=72 && !found) {
+  while (true) {
+    char equal = 0;
     for (char i = 0; i < 72; i++) {
       if (perfectLine[i]==*line[i]) equal ++;
     }
     if (equal == 72) return true;
+    
     char buffer[54];
     for (int i = 0; i < 54; ++i) buffer[i] = *shortLine[i];
     XXH128_hash_t h = XXH3_128bits(buffer, 54);
     __uint128_t hash = (__uint128_t(h.high64) << 64) | h.low64;
-  
+
+    int foundIndex = -1;
+    
     #pragma omp parallel for
     for (int i = 0; i < counter; i++) {
       if (hash == hashes[i]) {
         #pragma omp critical
-        //printf("COINCIDENCIA!\n");
-        move(moves[i]);
-        solution[solutionIndex] = moves[i];
-        solutionIndex++;
-        found = true;
+        {
+          if (foundIndex == -1) {  // Solo el primero que llega
+            foundIndex = i;
+          }
+        }
       }
     }
+    
+    if (foundIndex == -1) return false;  // No hay solución
+    
+    // Ahora aplicamos el movimiento fuera del paralelo
+    move(moves[foundIndex]);
+    solution[solutionIndex] = moves[foundIndex];
+    solutionIndex++;
   }
-  return true;
 }
 
 bool solverG2(char depth=9, char lastMove = 100, char lastMove2 = 100) {
@@ -589,12 +598,27 @@ void print () {
 
 int main () {
   savesLine();
-  loadFromBinary();
-  mix(8);
+  
+  // Variable para indicar si la carga ha terminado
+  bool loadComplete = false;
+  
+  // Lanzar la carga en un thread separado
+  std::thread loadThread([&loadComplete]() {
+    loadFromBinary();
+    loadComplete = true;
+  });
+  
+  // Mientras tanto, continuar con el resto
+  mix(10);
   staticSave();
   print();
+  
   if (solverG1Iterative()) printf("Kociemba OK\n");
   searchG2();
+  
+  // Esperar a que termine la carga antes de findMiddle
+  loadThread.join();
+  
   findMiddle();
   if (solverG2()) printf("SOLVED\n");
   path();
